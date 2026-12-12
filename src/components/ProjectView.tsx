@@ -4,7 +4,6 @@ import { useContent } from '../context/ContentContext.tsx';
 import { pick, formatProjectFullDate } from '../hooks/useProjects.ts';
 import { ProjectPhotoFrame } from './ProjectPhotoFrame.tsx';
 import { CalendarDays, X } from 'lucide-react';
-import { MEASUREMENTS_ENABLED } from '../shared/projectSchema.ts';
 
 /**
  * The project page itself, shared by the public site and the admin preview so what the
@@ -30,19 +29,12 @@ export const ProjectView: React.FC<{ project: Project; language: Language; previ
   }, [zoom]);
 
   const title = pick(project.title, language);
-  const inst = [project.instrument.brand, project.instrument.model].filter(Boolean).join(' ');
-  const price = pick(project.priceNote, language);
   const serviceName = (id: string) => content.services.find(s => s.id === id)?.name[language] ?? id;
-  const m = project.measurements;
-  const hasMeasurements = MEASUREMENTS_ENABLED && !!m && Array.isArray(m.rows) && m.rows.length > 0 && m.columns.length > 0;
 
   return (
     <article className="space-y-14 max-w-6xl mx-auto">
       <header className={`grid gap-8 lg:gap-12 items-center ${cover ? 'lg:grid-cols-12' : ''}`}>
         <div className={`space-y-5 ${cover ? 'lg:col-span-7' : ''}`}>
-        <div className="text-sm font-semibold text-amber-400 tracking-wide">
-          {[project.instrument.type, inst].filter(Boolean).join(' · ')}
-        </div>
         <h1 className="text-3xl sm:text-4xl font-extrabold text-silver tracking-tight max-w-4xl">{title}</h1>
         <div className="flex items-center gap-2 text-sm text-zinc-300">
           <CalendarDays className="w-4 h-4 text-amber-400" aria-hidden="true" />
@@ -66,7 +58,7 @@ export const ProjectView: React.FC<{ project: Project; language: Language; previ
               className="block w-full overflow-hidden rounded-2xl border border-zinc-800 hover:border-amber-500/50 transition-colors"
               aria-label={es ? 'Ampliar foto' : 'Enlarge photo'}
             >
-              <ProjectPhotoFrame url={cover} alt={title} framing={coverPhoto} loading="eager" />
+              <ProjectPhotoFrame url={cover} alt={title} framing={rawProject.coverFraming ?? coverPhoto} loading="eager" />
             </button>
           </div>
         )}
@@ -113,15 +105,12 @@ export const ProjectView: React.FC<{ project: Project; language: Language; previ
               })}
             </div>
           )}
-        </section>
-      ))}
-
-      {hasMeasurements && (
-        <section className="space-y-4">
-          <h2 className="text-xl sm:text-2xl font-bold text-zinc-100">
-            {pick(m.title, language) || (es ? 'Mediciones' : 'Measurements')}
-          </h2>
-          <div className="rounded-xl border border-zinc-800 overflow-x-auto max-w-3xl">
+          {section.table && section.table.rows.length > 0 && section.table.columns.length > 0 && (() => {
+            const m = section.table;
+            return (
+              <div className="lg:col-span-12 space-y-3">
+                {pick(m.title, language) && <h3 className="text-sm font-bold uppercase tracking-wide text-amber-300">{pick(m.title, language)}</h3>}
+                <div className="rounded-xl border border-zinc-800 overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-zinc-900 text-amber-300 text-left">
@@ -142,17 +131,13 @@ export const ProjectView: React.FC<{ project: Project; language: Language; previ
                 ))}
               </tbody>
             </table>
-          </div>
-          {pick(m.note, language) && <p className="text-xs text-zinc-500 max-w-3xl">{pick(m.note, language)}</p>}
+                </div>
+                {pick(m.note, language) && <p className="text-xs text-zinc-500">{pick(m.note, language)}</p>}
+              </div>
+            );
+          })()}
         </section>
-      )}
-
-      {price && (
-        <p className="text-sm text-zinc-300">
-          <span className="text-zinc-500">{es ? 'Importe de este trabajo: ' : 'Price of this job: '}</span>
-          <span className="font-bold text-amber-300">{price}</span>
-        </p>
-      )}
+      ))}
 
       {zoom && (
         <div
