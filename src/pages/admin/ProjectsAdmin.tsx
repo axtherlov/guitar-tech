@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { Project, ProjectSection, ProjectPhoto, LocalizedText, ServiceItem } from '../../types.ts';
+import type { Project, ProjectSection, ProjectPhoto, ProjectMeasurements, LocalizedText, Language, ServiceItem } from '../../types.ts';
 import { ProjectPhotoFrame } from '../../components/ProjectPhotoFrame.tsx';
 import { PhotoFramer } from './PhotoFramer.tsx';
 import { ProjectView } from '../../components/ProjectView.tsx';
@@ -7,8 +7,6 @@ import {
   buildProjectPrompt,
   parseProjectImport,
   emptyMeasurements,
-  normalizeMeasurements,
-  MEASUREMENTS_ENABLED,
   type ProjectDraft,
 } from '../../shared/projectSchema.ts';
 import { sortFilesByName, uploadImage } from '../../shared/imageUpload.ts';
@@ -44,7 +42,6 @@ const emptyProject = (): Editing => ({
   serviceIds: [],
   coverImage: '',
   sections: [],
-  measurements: emptyMeasurements(),
   priceNote: L(),
 });
 
@@ -231,6 +228,82 @@ const LocalizedInput: React.FC<{
   );
 };
 
+// --- measurements table of a block --------------------------------------------
+
+const TableEditor = ({ lang, table, onChange }: { lang: Language; table?: ProjectMeasurements; onChange: (t?: ProjectMeasurements) => void }) => {
+  if (!table) {
+    return (
+      <button type="button" className={btnCls} onClick={() => onChange({ ...emptyMeasurements(), columns: [L()], rows: [{ label: L(), values: [''] }] })}>
+        <Plus className="w-4 h-4" /> Añadir tabla de mediciones
+      </button>
+    );
+  }
+  const set = (patch: Partial<ProjectMeasurements>) => onChange({ ...table, ...patch });
+  const ph = (t: LocalizedText, base: string) => (lang === 'en' ? t.es || base : base);
+  const setText = (t: LocalizedText, v: string): LocalizedText => ({ ...t, [lang]: v });
+  return (
+    <div className="rounded-lg border border-zinc-800 bg-zinc-950/40 p-4 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <h4 className="text-xs font-bold text-zinc-100">Tabla de mediciones</h4>
+          <p className="text-[11px] text-zinc-500">Una fila por elemento medido; escribe el valor con su unidad (p. ej. «2,25 mm»). Los valores no se traducen.</p>
+        </div>
+        <button type="button" className={btnDangerCls} aria-label="Quitar tabla" onClick={() => { if (window.confirm('¿Quitar la tabla de este bloque?')) onChange(undefined); }}>
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="text-xs border-separate border-spacing-1">
+          <thead>
+            <tr>
+              <th><input className={`${inputCls} min-w-[9rem] font-semibold`} placeholder={ph(table.labelHeader, 'Cabecera 1.ª columna (Cuerda)')} value={table.labelHeader[lang]} onChange={e => set({ labelHeader: setText(table.labelHeader, e.target.value) })} /></th>
+              {table.columns.map((c, ci) => (
+                <th key={ci}>
+                  <div className="flex items-center gap-1">
+                    <input className={`${inputCls} min-w-[9rem] font-semibold`} placeholder={ph(c, 'Cabecera')} value={c[lang]} onChange={e => set({ columns: table.columns.map((x, j) => (j === ci ? setText(x, e.target.value) : x)) })} />
+                    {table.columns.length > 1 && (
+                      <button type="button" className="p-1 text-zinc-500 hover:text-red-300" aria-label="Quitar columna" onClick={() => set({ columns: table.columns.filter((_, j) => j !== ci), rows: table.rows.map(r => ({ ...r, values: r.values.filter((_, j) => j !== ci) })) })}>
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                </th>
+              ))}
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {table.rows.map((r, ri) => (
+              <tr key={ri}>
+                <td><input className={inputCls} placeholder={ph(r.label, 'Fila')} value={r.label[lang]} onChange={e => set({ rows: table.rows.map((x, j) => (j === ri ? { ...x, label: setText(x.label, e.target.value) } : x)) })} /></td>
+                {table.columns.map((_, ci) => (
+                  <td key={ci}><input className={`${inputCls} font-mono`} value={r.values[ci] ?? ''} onChange={e => set({ rows: table.rows.map((x, j) => (j === ri ? { ...x, values: table.columns.map((__, k) => (k === ci ? e.target.value : x.values[k] ?? '')) } : x)) })} /></td>
+                ))}
+                <td>
+                  <button type="button" className="p-1 text-zinc-500 hover:text-red-300" aria-label="Quitar fila" onClick={() => set({ rows: table.rows.filter((_, j) => j !== ri) })}>
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={btnCls} onClick={() => set({ rows: [...table.rows, { label: L(), values: table.columns.map(() => '') }] })}>
+          <Plus className="w-4 h-4" /> Añadir fila
+        </button>
+        {table.columns.length < 6 && (
+          <button type="button" className={btnCls} onClick={() => set({ columns: [...table.columns, L()], rows: table.rows.map(r => ({ ...r, values: [...r.values, ''] })) })}>
+            <Plus className="w-4 h-4" /> Añadir columna
+          </button>
+        )}
+      </div>
+      <LocalizedInput lang={lang} label="Notas bajo la tabla" value={table.note} onChange={note => set({ note })} multiline />
+    </div>
+  );
+};
+
 // --- translation helpers -----------------------------------------------------
 
 /** Applies fn to every bilingual text of the project, always in the same order. The key identifies the text. */
@@ -244,6 +317,18 @@ const mapTexts = (pr: Editing, fn: (t: LocalizedText, key: string) => LocalizedT
     title: fn(sec.title, `s${i}.title`),
     body: fn(sec.body, `s${i}.body`),
     photos: sec.photos.map(ph => ({ ...ph, caption: fn(ph.caption, `ph:${ph.id}.caption`), alt: fn(ph.alt ?? L(), `ph:${ph.id}.alt`) })),
+    ...(sec.table
+      ? {
+          table: {
+            ...sec.table,
+            title: fn(sec.table.title, `s${i}.t.title`),
+            labelHeader: fn(sec.table.labelHeader, `s${i}.t.lh`),
+            columns: sec.table.columns.map((c, ci) => fn(c, `s${i}.t.c${ci}`)),
+            rows: sec.table.rows.map((r, ri) => ({ ...r, label: fn(r.label, `s${i}.t.r${ri}`) })),
+            note: fn(sec.table.note, `s${i}.t.note`),
+          },
+        }
+      : {}),
   })),
 });
 
@@ -296,8 +381,7 @@ const ProjectEditor: React.FC<{
   const [attempt, setAttempt] = useState<Attempt>('none');
   const [showTranslate, setShowTranslate] = useState(false);
   const [translating, setTranslating] = useState(false);
-  // Older projects stored measurements as a flat list: normalize to the table format
-  const [p, setP] = useState<Editing>({ ...initial, measurements: normalizeMeasurements(initial.measurements) });
+  const [p, setP] = useState<Editing>(initial);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: 'ok' | 'error' | 'warn'; lines: string[] } | null>(null);
@@ -310,7 +394,8 @@ const ProjectEditor: React.FC<{
   const replaceInput = useRef<HTMLInputElement>(null);
   const addInput = useRef<HTMLInputElement>(null);
   const addTarget = useRef<number>(0);
-  const [framer, setFramer] = useState<{ s: number; ph: number } | null>(null);
+  const [framer, setFramer] = useState<{ s: number; ph: number } | 'cover' | null>(null);
+  const coverInput = useRef<HTMLInputElement>(null);
   // Drag & drop (native HTML5): what is being dragged, and where it would land
   const drag = useRef<{ kind: 'section'; si: number } | { kind: 'photo'; si: number; pi: number } | null>(null);
   const [overKey, setOverKey] = useState<string | null>(null);
@@ -511,11 +596,13 @@ const ProjectEditor: React.FC<{
 
   const replacePhoto = (fileList: FileList | null) => {
     const target = replaceTarget;
-    if (!fileList?.[0] || !target) return;
+    // Read the file now: the input is cleared right after this handler, which empties the FileList
+    const file = fileList?.[0];
+    if (!file || !target) return;
     guard(async () => {
       setUploading('Subiendo…');
       const slug = await ensureSlug();
-      const url = await uploadImage(fileList[0], token, slug);
+      const url = await uploadImage(file, token, slug);
       setP(prev => {
         const old = prev.sections[target.s]?.photos[target.ph]?.url;
         return {
@@ -529,8 +616,17 @@ const ProjectEditor: React.FC<{
     });
   };
 
-  const setMeasurements = (patch: Partial<typeof p.measurements>) =>
-    setP(prev => ({ ...prev, measurements: { ...prev.measurements, ...patch } }));
+  /** Own cover: a photo uploaded just for the cover, not tied to any block. */
+  const uploadCover = (fileList: FileList | null) => {
+    const file = fileList?.[0]; // read now: the input is cleared right after this handler
+    if (!file) return;
+    guard(async () => {
+      setUploading('Subiendo portada…');
+      const slug = await ensureSlug();
+      const url = await uploadImage(file, token, slug);
+      setP(prev => ({ ...prev, coverImage: url, coverFraming: undefined }));
+    });
+  };
 
   // --- section helpers ----------------------------------------------------
 
@@ -665,7 +761,7 @@ const ProjectEditor: React.FC<{
     if (!pr.summary.es.trim()) m.push({ id: 'f-summary', label: 'resumen' });
     if (!pr.date) m.push({ id: 'f-date', label: 'fecha' });
     if (pr.serviceIds.length === 0) m.push({ id: 'f-services', label: 'al menos un servicio' });
-    if (!pr.coverImage) m.push({ id: 'f-cover', label: 'foto de portada (marca una con la estrella)' });
+    if (!pr.coverImage) m.push({ id: 'f-cover', label: 'foto de portada (estrella o portada propia)' });
     pr.sections.forEach((sec, i) => {
       if (!sec.title.es.trim()) m.push({ id: `f-s${i}-title`, label: `título del bloque ${i + 1}` });
       if (!sec.body.es.trim()) m.push({ id: `f-s${i}-body`, label: `descripción del bloque ${i + 1}` });
@@ -969,24 +1065,34 @@ const ProjectEditor: React.FC<{
               <div className="flex items-start gap-3 flex-wrap">
                 <div className="w-64 rounded-xl overflow-hidden border border-zinc-700">
                   {p.coverImage ? (
-                    <ProjectPhotoFrame url={p.coverImage} alt="" framing={ph} />
+                    <ProjectPhotoFrame url={p.coverImage} alt="" framing={p.coverFraming ?? ph} />
                   ) : (
-                    <div className="aspect-[4/3] flex items-center justify-center bg-zinc-950 text-[11px] text-zinc-500 text-center px-4">Marca una foto con la estrella <Star className="inline w-3 h-3 ml-1" /></div>
+                    <div className="aspect-[4/3] flex items-center justify-center bg-zinc-950 text-[11px] text-zinc-500 text-center px-4">Elige una foto con la estrella <Star className="inline w-3 h-3 ml-1" /> o sube una propia</div>
                   )}
                 </div>
                 <div className="text-[11px] text-zinc-500 max-w-xs space-y-2">
                   <p>La portada se muestra arriba, junto al resumen. La misma foto también puede estar en su bloque.</p>
-                  {coords && (
-                    <button type="button" className={btnCls} onClick={() => setFramer({ s: coords.si, ph: coords.pi })}>
-                      <Crop className="w-3.5 h-3.5" /> Encuadre de la portada
+                  <p>Elige una foto de los bloques con la estrella <Star className="inline w-3 h-3" /> o sube una portada propia.</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className={btnCls} disabled={!!uploading} onClick={() => coverInput.current?.click()}>
+                      <Upload className="w-3.5 h-3.5" /> {coords || !p.coverImage ? 'Subir portada propia' : 'Cambiar portada propia'}
                     </button>
-                  )}
+                    {p.coverImage && (
+                      <button type="button" className={btnCls} onClick={() => setFramer('cover')}>
+                        <Crop className="w-3.5 h-3.5" /> Encuadre de la portada
+                      </button>
+                    )}
+                    {p.coverImage && !coords && (
+                      <button type="button" className={btnDangerCls} onClick={() => setP({ ...p, coverImage: '', coverFraming: undefined })}>
+                        <Trash2 className="w-3.5 h-3.5" /> Quitar
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
           );
         })()}
-        <LocalizedInput lang={lang} label="Importe (opcional, p. ej. «Desde 150 €»)" value={p.priceNote} onChange={priceNote => setP({ ...p, priceNote })} />
       </div>
 
       {/* Pending photo slots created by the AI import */}
@@ -1002,6 +1108,7 @@ const ProjectEditor: React.FC<{
       )}
       {uploading && pending === 0 && <p className="text-xs text-amber-300">{uploading}</p>}
       <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={e => { uploadBulk(e.target.files); e.target.value = ''; }} />
+      <input ref={coverInput} type="file" accept="image/*" hidden onChange={e => { uploadCover(e.target.files); e.target.value = ''; }} />
       <input ref={replaceInput} type="file" accept="image/*" hidden onChange={e => { replacePhoto(e.target.files); e.target.value = ''; }} />
       <input ref={addInput} type="file" accept="image/*" multiple hidden onChange={e => { addPhotosToSection(addTarget.current, e.target.files); e.target.value = ''; }} />
 
@@ -1013,7 +1120,7 @@ const ProjectEditor: React.FC<{
             Cada bloque tiene título, descripción y las fotos que quieras. Añade tantos como necesite el trabajo. Arrastra el asa <GripVertical className="inline w-3 h-3" /> para reordenar bloques y arrastra las fotos para reordenarlas o pasarlas a otro bloque. También puedes arrastrar imágenes desde una carpeta de tu ordenador: sobre un hueco (rellena ese hueco y los siguientes vacíos) o sobre el bloque (rellena sus huecos y añade el resto).
           </p>
           <div id="f-cover" tabIndex={-1} className={`mt-2 text-[11px] rounded-lg ${attempt === 'publish' && !p.coverImage ? 'border border-red-500 ring-1 ring-red-500/40 p-2 text-red-300' : 'text-zinc-500'}`}>
-            Portada<Required />: marca una foto con la estrella <Star className="inline w-3 h-3" /> {p.coverImage ? '(elegida)' : '(sin elegir)'}.
+            Portada<Required />: marca una foto con la estrella <Star className="inline w-3 h-3" /> o sube una propia (arriba, en «Portada»). {p.coverImage ? '(elegida)' : '(sin elegir)'}
           </div>
         </div>
 
@@ -1037,7 +1144,7 @@ const ProjectEditor: React.FC<{
               }
               endDrag();
             }}
-            className={`bg-zinc-900/60 border rounded-xl p-5 space-y-4 transition-colors ${overKey === `s${si}` ? 'border-amber-500' : 'border-zinc-800'}`}
+            className={`glow bg-zinc-900/60 border border-zinc-800 rounded-xl p-5 space-y-4 transition-colors ${overKey === `s${si}` ? 'ring-2 ring-amber-500' : ''}`}
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -1057,7 +1164,7 @@ const ProjectEditor: React.FC<{
                 >
                   <GripVertical className="w-4 h-4" />
                 </span>
-                <span className="text-xs font-mono text-amber-400">Bloque {String(si + 1).padStart(2, '0')}</span>
+                <span className="text-base font-mono font-semibold text-amber-400">Bloque {String(si + 1).padStart(2, '0')}</span>
               </div>
               <div className="flex gap-2">
                 <button type="button" disabled={si === 0} className={btnCls} onClick={() => moveSection(si, si - 1)} aria-label="Subir bloque">↑</button>
@@ -1078,6 +1185,8 @@ const ProjectEditor: React.FC<{
 
             <LocalizedInput id={`f-s${si}-title`} lang={lang} required invalid={attempt === 'publish' && !s.title.es.trim()} label="Título" value={s.title} onChange={title => updateSection(si, { title })} />
             <LocalizedInput id={`f-s${si}-body`} lang={lang} required invalid={attempt === 'publish' && !s.body.es.trim()} label="Descripción" value={s.body} onChange={body => updateSection(si, { body })} multiline />
+
+            <TableEditor lang={lang} table={s.table} onChange={table => updateSection(si, { table })} />
 
             {/* Photos of this block */}
             <div
@@ -1140,7 +1249,7 @@ const ProjectEditor: React.FC<{
                         )}
                       </div>
                       <div className="flex items-center gap-1">
-                        <button type="button" title="Usar como portada" disabled={!ph.url} onClick={() => setP({ ...p, coverImage: ph.url })} className={`p-1 rounded border ${p.coverImage && p.coverImage === ph.url ? 'border-amber-500 text-amber-400' : 'border-zinc-700 text-zinc-500 hover:text-amber-300'} disabled:opacity-30`}>
+                        <button type="button" title="Usar como portada" disabled={!ph.url} onClick={() => setP({ ...p, coverImage: ph.url, coverFraming: undefined })} className={`p-1 rounded border ${p.coverImage && p.coverImage === ph.url ? 'border-amber-500 text-amber-400' : 'border-zinc-700 text-zinc-500 hover:text-amber-300'} disabled:opacity-30`}>
                           <Star className="w-3.5 h-3.5" />
                         </button>
                         <button type="button" title="Encuadre (zoom y posición)" disabled={!ph.url} onClick={() => setFramer({ s: si, ph: pi })} className="p-1 rounded border border-zinc-700 text-zinc-500 hover:text-amber-300 disabled:opacity-30">
@@ -1170,7 +1279,15 @@ const ProjectEditor: React.FC<{
         </button>
       </div>
 
-      {framer && p.sections[framer.s]?.photos[framer.ph]?.url && (
+      {framer === 'cover' && p.coverImage && (
+        <PhotoFramer
+          url={p.coverImage}
+          framing={p.coverFraming ?? p.sections.flatMap(s => s.photos).find(ph => ph.url === p.coverImage) ?? {}}
+          onChange={f => setP(prev => ({ ...prev, coverFraming: { zoom: f.zoom, focusX: f.focusX, focusY: f.focusY } }))}
+          onClose={() => setFramer(null)}
+        />
+      )}
+      {framer && framer !== 'cover' && p.sections[framer.s]?.photos[framer.ph]?.url && (
         <PhotoFramer
           url={p.sections[framer.s].photos[framer.ph].url}
           framing={p.sections[framer.s].photos[framer.ph]}
@@ -1178,57 +1295,6 @@ const ProjectEditor: React.FC<{
           onClose={() => setFramer(null)}
         />
       )}
-
-      {/* Measurements table: hidden for now (MEASUREMENTS_ENABLED) */}
-      {MEASUREMENTS_ENABLED && <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-5 space-y-4">
-        <div>
-          <h3 className="text-sm font-bold text-zinc-100">Tabla de mediciones</h3>
-          <p className="text-[11px] text-zinc-500">Como en el informe: cabeceras de columna, una fila por elemento medido (con su unidad, p. ej. «2,25 mm») y notas debajo. Sin filas, no se muestra.</p>
-        </div>
-        <LocalizedInput lang={lang} label="Título" value={p.measurements.title} onChange={title => setMeasurements({ title })} />
-        <LocalizedInput lang={lang} label="Cabecera de la 1.ª columna (p. ej. Cuerda)" value={p.measurements.labelHeader} onChange={labelHeader => setMeasurements({ labelHeader })} />
-
-        <div className="space-y-2">
-          <label className={labelCls}>Columnas de valores</label>
-          {p.measurements.columns.map((c, ci) => (
-            <div key={ci} className="grid grid-cols-12 gap-2 items-center">
-              <input className={`${inputCls} col-span-5`} placeholder="Cabecera (ES)" value={c.es} onChange={e => setMeasurements({ columns: p.measurements.columns.map((x, j) => (j === ci ? { ...x, es: e.target.value } : x)) })} />
-              <input className={`${inputCls} col-span-5`} placeholder="Header (EN)" value={c.en} onChange={e => setMeasurements({ columns: p.measurements.columns.map((x, j) => (j === ci ? { ...x, en: e.target.value } : x)) })} />
-              <button type="button" className="col-span-2 p-2 text-zinc-500 hover:text-red-300 justify-self-start" aria-label="Quitar columna" onClick={() => setMeasurements({ columns: p.measurements.columns.filter((_, j) => j !== ci), rows: p.measurements.rows.map(r => ({ ...r, values: r.values.filter((_, j) => j !== ci) })) })}>
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))}
-          {p.measurements.columns.length < 6 && (
-            <button type="button" className={btnCls} onClick={() => setMeasurements({ columns: [...p.measurements.columns, L()], rows: p.measurements.rows.map(r => ({ ...r, values: [...r.values, ''] })) })}>
-              <Plus className="w-4 h-4" /> Añadir columna
-            </button>
-          )}
-        </div>
-
-        {p.measurements.columns.length > 0 && (
-          <div className="space-y-2">
-            <label className={labelCls}>Filas</label>
-            {p.measurements.rows.map((r, ri) => (
-              <div key={ri} className="flex flex-wrap gap-2 items-center">
-                <input className={`${inputCls} flex-1 min-w-[8rem]`} placeholder="Fila (ES)" value={r.label.es} onChange={e => setMeasurements({ rows: p.measurements.rows.map((x, j) => (j === ri ? { ...x, label: { ...x.label, es: e.target.value } } : x)) })} />
-                <input className={`${inputCls} flex-1 min-w-[8rem]`} placeholder="Row (EN)" value={r.label.en} onChange={e => setMeasurements({ rows: p.measurements.rows.map((x, j) => (j === ri ? { ...x, label: { ...x.label, en: e.target.value } } : x)) })} />
-                {p.measurements.columns.map((_, ci) => (
-                  <input key={ci} className={`${inputCls} w-28`} placeholder={`Valor ${ci + 1}`} value={r.values[ci] ?? ''} onChange={e => setMeasurements({ rows: p.measurements.rows.map((x, j) => (j === ri ? { ...x, values: p.measurements.columns.map((__, k) => (k === ci ? e.target.value : x.values[k] ?? '')) } : x)) })} />
-                ))}
-                <button type="button" className="p-2 text-zinc-500 hover:text-red-300" aria-label="Quitar fila" onClick={() => setMeasurements({ rows: p.measurements.rows.filter((_, j) => j !== ri) })}>
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
-            <button type="button" className={btnCls} onClick={() => setMeasurements({ rows: [...p.measurements.rows, { label: L(), values: p.measurements.columns.map(() => '') }] })}>
-              <Plus className="w-4 h-4" /> Añadir fila
-            </button>
-          </div>
-        )}
-
-        <LocalizedInput lang={lang} label="Notas bajo la tabla" value={p.measurements.note} onChange={note => setMeasurements({ note })} multiline />
-      </div>}
 
       </>
       )}

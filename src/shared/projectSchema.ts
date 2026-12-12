@@ -62,6 +62,21 @@ export function extractJson(text: string): string {
   return start >= 0 && end > start ? body.slice(start, end + 1) : body;
 }
 
+const clampNum = (v: unknown, min: number, max: number) =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : undefined;
+
+function normalizeCoverFraming(raw: unknown): Project['coverFraming'] {
+  if (!isObj(raw)) return undefined;
+  const out: NonNullable<Project['coverFraming']> = {};
+  const zoom = clampNum(raw.zoom, 1, 2);
+  const focusX = clampNum(raw.focusX, 0, 100);
+  const focusY = clampNum(raw.focusY, 0, 100);
+  if (zoom !== undefined && zoom > 1) out.zoom = zoom;
+  if (focusX !== undefined && focusX !== 50) out.focusX = focusX;
+  if (focusY !== undefined && focusY !== 50) out.focusY = focusY;
+  return Object.keys(out).length ? out : undefined;
+}
+
 function normalizePhoto(raw: unknown, fallbackId: string): ProjectPhoto | null {
   if (!isObj(raw)) return null;
   const id = str(raw.photoRef ?? raw.id, 60) || fallbackId;
@@ -96,6 +111,8 @@ function normalizeSection(raw: unknown, counter: { n: number }): ProjectSection 
   const kind = KINDS.includes(raw.kind as ProjectSectionKind) ? (raw.kind as ProjectSectionKind) : undefined;
   const section: ProjectSection = { title: toLocalized(raw.title, 200), body: toLocalized(raw.body), photos };
   if (kind) section.kind = kind;
+  const table = normalizeMeasurements(raw.table);
+  if (table.rows.length > 0 && table.columns.length > 0) section.table = table;
   return section;
 }
 
@@ -179,11 +196,6 @@ export function normalizeProjectDraft(raw: unknown, validServiceIds?: string[]):
     .filter((s): s is ProjectSection => s !== null);
   if (sections.length === 0) warnings.push('No hay secciones de contenido.');
 
-  const measurements = normalizeMeasurements(raw.measurements);
-  if (measurements.rows.length > 0 && measurements.columns.length === 0) {
-    warnings.push('La tabla de mediciones tiene filas pero ninguna columna: no se mostrará.');
-  }
-
   const priceNote = toLocalized(raw.priceNote, 200);
 
   // Duplicate photo refs would break the upload-by-order matching.
@@ -210,8 +222,8 @@ export function normalizeProjectDraft(raw: unknown, validServiceIds?: string[]):
     instrument,
     serviceIds,
     coverImage: str(raw.coverImage, 600),
+    ...(normalizeCoverFraming(raw.coverFraming) ? { coverFraming: normalizeCoverFraming(raw.coverFraming) } : {}),
     sections,
-    measurements,
     priceNote,
   };
   return { ok: true, draft, errors, warnings };
@@ -231,9 +243,6 @@ export function parseProjectImport(text: string, validServiceIds?: string[]): Im
   }
   return result;
 }
-
-/** The measurements table is hidden for now (editor, public page and AI prompt). Stored data is kept. */
-export const MEASUREMENTS_ENABLED = false;
 
 /** Unique, URL-safe slug from a title. */
 export function slugify(text: string): string {
@@ -257,8 +266,14 @@ const EXAMPLE_JSON = `{
   "serviceIds": ["fret-leveling"],
   "sections": [
     {
-      "title": "Alojamiento del mástil",
+      "title": "Mediciones finales",
       "body": "Texto del apartado: qué se encontró, qué se hizo y con qué resultado.",
+      "table": {
+        "labelHeader": "Cuerda",
+        "columns": ["Acción (traste 12)", "Altura sobre traste 1"],
+        "rows": [{ "label": "Mi grave (6.ª)", "values": ["2,25 mm", "0,53 mm"] }],
+        "note": "Mediciones orientativas."
+      },
       "photos": [
         {
           "photoRef": "foto-01",
@@ -281,7 +296,7 @@ REGLAS
 2. Escribe TODOS los textos solo en español, como texto simple (cadenas), tal como en el ejemplo. No traduzcas al inglés: la traducción se hace después, en el panel de administración.
 3. Campos obligatorios, no los dejes vacíos: "title", "summary" (2-3 frases), "date", al menos un "serviceIds", y en cada bloque de "sections" tanto "title" (título breve) como "body" (descripción).
 4. Crea una entrada en "sections" por cada bloque del informe (diagnóstico, intervención, resultado…), en el mismo orden del informe. Cada bloque puede llevar cero, una o varias fotos.
-5. No incluyas tablas de mediciones: si el informe trae mediciones relevantes, menciónalas dentro del "body" del bloque correspondiente, con su unidad ("2,25 mm") y sin redondear. Conserva las salvedades del informe (por ejemplo "mediciones orientativas", "las imágenes no muestran la magnitud").
+5. Si un bloque del informe contiene una TABLA de mediciones (p. ej. "Mediciones finales / cuerdas al aire"), añade en ese bloque el campo opcional "table": "labelHeader" = cabecera de la primera columna (p. ej. "Cuerda"), "columns" = cabeceras del resto de columnas, "rows" = una fila por elemento medido con "label" (primera columna) y "values" (un valor por columna, en el mismo orden, con su unidad: "2,25 mm"), y "note" = notas o salvedades que el informe pone bajo la tabla ("mediciones orientativas"…). Copia los números tal cual, sin redondear. Sin tabla en el informe, no pongas "table". El resto del texto del bloque va en "body".
 6. Tono profesional y claro, sin exageraciones comerciales.
 7. PRIVACIDAD: no incluyas nombre del cliente, teléfono, dirección ni ningún dato personal. El cliente es siempre anónimo.
 8. Cada fotografía del informe es un elemento de "photos" con "photoRef" secuencial en el orden en que aparece en todo el documento: "foto-01", "foto-02", "foto-03"… (sin repetir). Añade "caption" (pie breve, una línea) y "alt" (descripción para accesibilidad). No pongas URLs: las imágenes se suben después.

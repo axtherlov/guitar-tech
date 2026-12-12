@@ -101,6 +101,8 @@ export interface ProjectSection {
   title: LocalizedText;
   body: LocalizedText;
   photos: ProjectPhoto[];
+  /** Optional measurements table shown inside this block (e.g. "Mediciones finales"). Empty rows = not shown. */
+  table?: ProjectMeasurements;
 }
 
 /** One row of the measurements table: a label plus one value per column (units included, e.g. "2,25 mm"). */
@@ -133,8 +135,9 @@ export interface Project {
   instrument: { type: string; brand: string; model: string };
   serviceIds: string[];
   coverImage: string;
+  /** Framing of the cover in its 4:3 frame. Empty = use the framing of the block photo with the same URL (or centered). */
+  coverFraming?: { zoom?: number; focusX?: number; focusY?: number };
   sections: ProjectSection[];
-  measurements: ProjectMeasurements;
   /** Optional price shown on the project page. Empty = not shown. */
   priceNote: LocalizedText;
   createdAt: string;

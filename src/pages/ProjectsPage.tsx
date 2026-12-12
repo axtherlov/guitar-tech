@@ -6,7 +6,9 @@ import { Hammer } from 'lucide-react';
 export const ProjectsPage: React.FC = () => {
   const { content, language, navigate } = useContent();
   const { data: projects, loading, error } = useProjectList();
-  const [serviceFilter, setServiceFilter] = useState<string>('all');
+  // Multi-select: empty = all. A project shows if it has at least one of the selected services.
+  const [selected, setSelected] = useState<string[]>([]);
+  const toggle = (id: string) => setSelected(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
   const es = language === 'es';
 
   const base = es ? '/es/proyectos' : '/en/projects';
@@ -17,7 +19,7 @@ export const ProjectsPage: React.FC = () => {
     () => Array.from(new Set((projects || []).flatMap(p => p.serviceIds))),
     [projects]
   );
-  const visible = (projects || []).filter(p => serviceFilter === 'all' || p.serviceIds.includes(serviceFilter));
+  const visible = (projects || []).filter(p => selected.length === 0 || p.serviceIds.some(id => selected.includes(id)));
 
   return (
     <div className="space-y-10">
@@ -37,20 +39,24 @@ export const ProjectsPage: React.FC = () => {
 
       {usedServiceIds.length > 1 && (
         <div className="flex flex-wrap gap-2">
-          {['all', ...usedServiceIds].map(id => (
+          {['all', ...usedServiceIds].map(id => {
+            const active = id === 'all' ? selected.length === 0 : selected.includes(id);
+            return (
             <button
               key={id}
               type="button"
-              onClick={() => setServiceFilter(id)}
+              aria-pressed={active}
+              onClick={() => (id === 'all' ? setSelected([]) : toggle(id))}
               className={`px-3.5 py-1.5 rounded-full text-xs font-medium border transition-colors ${
-                serviceFilter === id
+                active
                   ? 'bg-amber-500 text-zinc-950 border-amber-500 font-bold'
                   : 'border-zinc-700 text-zinc-300 hover:border-amber-500/60 hover:text-amber-300'
               }`}
             >
               {id === 'all' ? (es ? 'Todos' : 'All') : serviceName(id)}
             </button>
-          ))}
+            );
+          })}
         </div>
       )}
 
