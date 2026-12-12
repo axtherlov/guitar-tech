@@ -22,11 +22,13 @@ export const Header: React.FC = () => {
   const navLinks = language === 'es' ? [
     { label: 'Inicio', path: '/es' },
     { label: 'Servicios', path: '/es/servicios' },
+    { label: 'Proyectos', path: '/es/proyectos' },
     { label: 'Sobre mí', path: '/es/sobre-mi' },
     { label: 'Contacto', path: '/es/contacto' },
   ] : [
     { label: 'Home', path: '/en' },
     { label: 'Services', path: '/en/services' },
+    { label: 'Projects', path: '/en/projects' },
     { label: 'About', path: '/en/about' },
     { label: 'Contact', path: '/en/contact' },
   ];
@@ -38,7 +40,8 @@ export const Header: React.FC = () => {
   };
 
   const isCurrentActive = (path: string) => {
-    return currentPath === path;
+    // Project detail pages keep "Projects" highlighted
+    return currentPath === path || (path.endsWith('/proyectos') || path.endsWith('/projects')) && currentPath.startsWith(path + '/');
   };
 
   return (

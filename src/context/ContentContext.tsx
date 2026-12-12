@@ -7,7 +7,7 @@ interface ContentContextType {
   language: Language;
   currentPath: string;
   setLanguage: (lang: Language) => void;
-  navigate: (path: string) => void;
+  navigate: (path: string, options?: { replace?: boolean }) => void;
   getWhatsAppUrl: (messageOverride?: string) => string;
   openWhatsApp: (messageOverride?: string) => void;
   updateContent: (newContent: SiteContent, token: string) => Promise<boolean>;
@@ -21,6 +21,7 @@ const ContentContext = createContext<ContentContextType | undefined>(undefined);
 const ROUTE_MAP: Record<string, { es: string; en: string }> = {
   home: { es: '/es', en: '/en' },
   services: { es: '/es/servicios', en: '/en/services' },
+  projects: { es: '/es/proyectos', en: '/en/projects' },
   about: { es: '/es/sobre-mi', en: '/en/about' },
   contact: { es: '/es/contacto', en: '/en/contact' },
   privacy: { es: '/es/politica-privacidad', en: '/en/privacy-policy' }
@@ -97,11 +98,12 @@ export const ContentProvider: React.FC<{ children: ReactNode }> = ({ children })
   };
 
   // Navigate cleanly; supports "/path#section" so a link can land on a specific section
-  const navigate = (toPath: string) => {
+  const navigate = (toPath: string, options?: { replace?: boolean }) => {
     const [pathOnly, hash] = toPath.split('#');
 
     if (pathOnly !== currentPath) {
-      window.history.pushState({}, '', toPath);
+      if (options?.replace) window.history.replaceState({}, '', toPath);
+      else window.history.pushState({}, '', toPath);
       setCurrentPath(pathOnly);
       if (!hash) window.scrollTo({ top: 0, behavior: 'smooth' });
 
@@ -128,8 +130,15 @@ export const ContentProvider: React.FC<{ children: ReactNode }> = ({ children })
     // Check if current route is in route map
     let targetPath = newLang === 'es' ? '/es' : '/en';
 
-    if (currentPath === '/admin') {
+    if (currentPath.startsWith('/admin')) {
       return; // Admin path is identical
+    }
+
+    // Project detail pages: same slug, translated prefix
+    const detail = currentPath.match(/^\/(?:es\/proyectos|en\/projects)\/(.+)$/);
+    if (detail) {
+      navigate(`${ROUTE_MAP.projects[newLang]}/${detail[1]}`);
+      return;
     }
 
     for (const key of Object.keys(ROUTE_MAP)) {

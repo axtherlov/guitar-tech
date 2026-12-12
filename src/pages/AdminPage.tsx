@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useContent, SessionExpiredError } from '../context/ContentContext.tsx';
-import { SiteContent, BackupItem, ServiceItem } from '../types.ts';
+import { SiteContent, BackupItem, ServiceItem, LocalizedText } from '../types.ts';
+import { translateTexts } from '../shared/translate.ts';
+import { ProjectsAdmin } from './admin/ProjectsAdmin.tsx';
+import { btnCls, btnPrimaryCls, btnGhostCls } from './admin/buttons.ts';
 import {
   Lock,
   LogOut,
@@ -10,22 +13,128 @@ import {
   History,
   Settings,
   Briefcase,
+  FolderOpen,
   FileText,
   Search,
   RotateCcw,
   Plus,
   Trash2,
-  CheckCircle2
+  CheckCircle2,
+  Languages
 } from 'lucide-react';
 
+type Lang = 'es' | 'en';
+
+const fieldCls = 'w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100 focus:outline-none focus:border-amber-400';
+
+/** One field per text, bound to the language chosen in the site header (ES by default). In EN the Spanish text is the placeholder. */
+const Field: React.FC<{
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  guide?: string;
+  rows?: number;
+  placeholder?: string;
+}> = ({ label, value, onChange, guide, rows, placeholder }) => (
+  <div>
+    <label className="block text-xs font-semibold text-zinc-300 mb-1">{label}</label>
+    {rows ? (
+      <textarea rows={rows} value={value} onChange={e => onChange(e.target.value)} placeholder={guide || placeholder} className={fieldCls} />
+    ) : (
+      <input type="text" value={value} onChange={e => onChange(e.target.value)} placeholder={guide || placeholder} className={fieldCls} />
+    )}
+  </div>
+);
+
+/**
+ * Applies fn to every bilingual text that can be edited in this panel, always in the same order.
+ * The key identifies the text (stable even if services are reordered) so it can be compared with the saved version.
+ */
+const mapSiteTexts = (c: SiteContent, fn: (t: LocalizedText, key: string) => LocalizedText): SiteContent => {
+  const seoTitle = fn({ es: c.seo.es.title, en: c.seo.en.title }, 'seo.title');
+  const seoDesc = fn({ es: c.seo.es.description, en: c.seo.en.description }, 'seo.description');
+  return {
+    ...c,
+    defaultIntroMessage: fn(c.defaultIntroMessage, 'defaultIntroMessage'),
+    serviceArea: fn(c.serviceArea, 'serviceArea'),
+    hero: { ...c.hero, title: fn(c.hero.title, 'hero.title'), subtitle: fn(c.hero.subtitle, 'hero.subtitle') },
+    about: { ...c.about, ownerNotice: fn(c.about.ownerNotice, 'about.ownerNotice') },
+    services: c.services.map(sv => ({
+      ...sv,
+      name: fn(sv.name, `service:${sv.id}:name`),
+      shortDesc: fn(sv.shortDesc, `service:${sv.id}:shortDesc`),
+      ...(sv.price ? { price: fn(sv.price, `service:${sv.id}:price`) } : {}),
+    })),
+    seo: {
+      ...c.seo,
+      es: { ...c.seo.es, title: seoTitle.es, description: seoDesc.es },
+      en: { ...c.seo.en, title: seoTitle.en, description: seoDesc.en },
+    },
+  };
+};
+
+/** Texts of the last saved version, by key. */
+const savedTexts = (c: SiteContent) => {
+  const m = new Map<string, LocalizedText>();
+  mapSiteTexts(c, (t, key) => {
+    m.set(key, t);
+    return t;
+  });
+  return m;
+};
+
+/**
+ * An English text needs attention when the Spanish one has text and the English one is either empty, or the Spanish
+ * was edited since the last save while the English was left untouched (so it is now out of date).
+ */
+const needsEnglish = (t: LocalizedText, saved?: LocalizedText) =>
+  !!t.es?.trim() && (!t.en?.trim() || (!!saved && t.es !== saved.es && t.en === saved.en));
+/** Texts to translate when the user accepts: the ones above, plus English that is just a copy of the Spanish. */
+const toTranslate = (t: LocalizedText, saved?: LocalizedText) => needsEnglish(t, saved) || (!!t.es?.trim() && t.en === t.es);
+
+const countSite = (c: SiteContent, test: (t: LocalizedText, saved?: LocalizedText) => boolean, saved: Map<string, LocalizedText>) => {
+  let n = 0;
+  mapSiteTexts(c, (t, key) => {
+    if (test(t, saved.get(key))) n++;
+    return t;
+  });
+  return n;
+};
+
 export const AdminPage: React.FC = () => {
-  const { content, updateContent, language } = useContent();
+  const { content, updateContent, language, navigate, currentPath } = useContent();
+  const lang: Lang = language === 'en' ? 'en' : 'es';
 
   const [token, setToken] = useState<string | null>(null);
   const [usernameInput, setUsernameInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'general' | 'services' | 'content' | 'seo' | 'backups' | 'checklist'>('general');
+  // Every section has its own URL (/admin/contacto, /admin/servicios, /admin/proyectos, /admin/sobre-mi,
+  // /admin/seo, /admin/copias), so it can be bookmarked and the browser back button works.
+  type TabId = 'general' | 'services' | 'projects' | 'content' | 'seo' | 'backups';
+  const TAB_PATHS: Record<TabId, string> = {
+    general: '/admin/contacto',
+    services: '/admin/servicios',
+    projects: '/admin/proyectos',
+    content: '/admin/sobre-mi',
+    seo: '/admin/seo',
+    backups: '/admin/copias'
+  };
+  const cleanPath = currentPath.replace(/\/+$/, '');
+  const activeTab: TabId = cleanPath.startsWith('/admin/proyectos')
+    ? 'projects'
+    : ((Object.keys(TAB_PATHS) as TabId[]).find(id => TAB_PATHS[id] === cleanPath) ?? 'general');
+  const selectTab = (id: string) => navigate(TAB_PATHS[id as TabId]);
+
+  // Plain /admin (or an unknown /admin/...) lands on the first section
+  useEffect(() => {
+    if (cleanPath !== '/admin' && cleanPath !== '' && !(Object.values(TAB_PATHS).includes(cleanPath) || cleanPath.startsWith('/admin/proyectos'))) {
+      navigate(TAB_PATHS.general, { replace: true });
+    } else if (cleanPath === '/admin') {
+      navigate(TAB_PATHS.general, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cleanPath]);
 
   // Form editable state
   const [formData, setFormData] = useState<SiteContent>(content);
@@ -119,11 +228,54 @@ export const AdminPage: React.FC = () => {
     }
   };
 
-  const handleSave = async () => {
+  const [showTranslate, setShowTranslate] = useState(false);
+
+  /** Save button: if some English texts are missing, ask whether to translate them or keep Spanish only. */
+  const handleSave = () => {
+    if (!token) return;
+    if (countSite(formData, needsEnglish, savedTexts(content)) > 0) setShowTranslate(true);
+    else doSave(formData);
+  };
+
+  const saveWithEnglish = async (translate: boolean) => {
+    setShowTranslate(false);
+    let next: SiteContent;
+    if (translate) {
+      setSaveStatus('saving');
+      try {
+        const texts: string[] = [];
+        const saved = savedTexts(content);
+        mapSiteTexts(formData, (t, key) => {
+          if (toTranslate(t, saved.get(key))) texts.push(t.es);
+          return t;
+        });
+        const translated = await translateTexts(texts, token as string);
+        let i = 0;
+        next = mapSiteTexts(formData, (t, key) => (toTranslate(t, saved.get(key)) ? { ...t, en: translated[i++] } : t));
+      } catch (err: any) {
+        if (err?.message === 'SESSION_EXPIRED') {
+          setSaveStatus('idle');
+          expireSession();
+          return;
+        }
+        setSaveStatus('error');
+        setSaveMessage(`${err?.message || 'No se pudo traducir.'} No se ha guardado. Puedes reintentar o guardar solo en español.`);
+        setTimeout(() => setSaveStatus('idle'), 6000);
+        return;
+      }
+    } else {
+      const saved = savedTexts(content);
+      next = mapSiteTexts(formData, (t, key) => (needsEnglish(t, saved.get(key)) ? { ...t, en: t.es } : t));
+    }
+    setFormData(next);
+    await doSave(next);
+  };
+
+  const doSave = async (toSave: SiteContent) => {
     if (!token) return;
     setSaveStatus('saving');
     try {
-      const success = await updateContent(formData, token);
+      const success = await updateContent(toSave, token);
       if (success) {
         setSaveStatus('success');
         setSaveMessage('¡Cambios guardados con éxito y copia de seguridad generada automáticamente!');
@@ -259,7 +411,7 @@ export const AdminPage: React.FC = () => {
 
             <button
               type="submit"
-              className="w-full py-3 bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-xs uppercase tracking-wider rounded-lg transition-colors"
+              className={`${btnPrimaryCls} w-full py-3`}
             >
               Iniciar Sesión
             </button>
@@ -268,6 +420,32 @@ export const AdminPage: React.FC = () => {
       </div>
     );
   }
+
+  // One save button per section (they all save the same site content)
+  const saveButton = (
+    <div className="flex justify-end">
+      <button
+        type="button"
+        onClick={handleSave}
+        disabled={saveStatus === 'saving'}
+        className={btnPrimaryCls}
+      >
+        {saveStatus === 'saving' ? (
+          <span>Guardando...</span>
+        ) : saveStatus === 'success' ? (
+          <>
+            <Check className="w-4 h-4" />
+            <span>Guardado</span>
+          </>
+        ) : (
+          <>
+            <Save className="w-4 h-4" />
+            <span>Guardar Cambios</span>
+          </>
+        )}
+      </button>
+    </div>
+  );
 
   // Admin Dashboard
   return (
@@ -291,32 +469,11 @@ export const AdminPage: React.FC = () => {
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={handleSave}
-            disabled={saveStatus === 'saving'}
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-xs uppercase tracking-wider rounded-lg transition-all shadow-sm"
-          >
-            {saveStatus === 'saving' ? (
-              <span>Guardando...</span>
-            ) : saveStatus === 'success' ? (
-              <>
-                <Check className="w-4 h-4" />
-                <span>Guardado</span>
-              </>
-            ) : (
-              <>
-                <Save className="w-4 h-4" />
-                <span>Guardar Cambios</span>
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
             onClick={handleLogout}
-            className="p-2.5 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 rounded-lg transition-colors"
-            title="Cerrar sesión"
+            className={btnCls}
           >
             <LogOut className="w-4 h-4" />
+            <span>Cerrar sesión</span>
           </button>
         </div>
       </div>
@@ -331,15 +488,37 @@ export const AdminPage: React.FC = () => {
         </div>
       )}
 
+      {showTranslate && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-labelledby="site-tr-title">
+          <div className="w-full max-w-md rounded-2xl border border-zinc-700 bg-zinc-900 p-6 space-y-4">
+            <h3 id="site-tr-title" className="text-base font-bold text-zinc-100">¿Añadir las traducciones al inglés?</h3>
+            <p className="text-xs text-zinc-400">
+              Hay {countSite(formData, needsEnglish, savedTexts(content))} textos nuevos o modificados en español cuyo inglés falta o ha quedado desactualizado. Si aceptas, se traducen automáticamente y luego puedes revisarlos con el selector EN de arriba a la derecha. Si no, se copia el texto en español tal cual en los campos en inglés (podrás traducirlos más adelante).
+            </p>
+            <div className="flex flex-col gap-2">
+              <button type="button" onClick={() => saveWithEnglish(true)} className={btnPrimaryCls}>
+                <Languages className="w-4 h-4" /> Sí, traducir y guardar
+              </button>
+              <button type="button" onClick={() => saveWithEnglish(false)} className={btnCls}>
+                No, guardar con el texto en español
+              </button>
+              <button type="button" onClick={() => setShowTranslate(false)} className={btnGhostCls}>
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Tabs */}
       <div className="flex items-center gap-1 border-b border-zinc-800 overflow-x-auto pb-1 text-xs font-medium">
         {[
-          { id: 'general', label: 'General & WhatsApp', icon: Settings },
-          { id: 'services', label: 'Los Servicios', icon: Briefcase },
-          { id: 'content', label: 'Textos & Sobre mí', icon: FileText },
+          { id: 'general', label: 'Contacto', icon: Settings },
+          { id: 'services', label: 'Servicios', icon: Briefcase },
+          { id: 'projects', label: 'Proyectos', icon: FolderOpen },
+          { id: 'content', label: 'Sobre mí', icon: FileText },
           { id: 'seo', label: 'SEO & Metadatos', icon: Search },
-          { id: 'backups', label: 'Copias de Seguridad', icon: History },
-          { id: 'checklist', label: 'Checklist de Lanzamiento', icon: CheckCircle2 }
+          { id: 'backups', label: 'Copias de Seguridad', icon: History }
         ].map(tab => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -347,7 +526,7 @@ export const AdminPage: React.FC = () => {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id as any)}
+              onClick={() => selectTab(tab.id)}
               className={`flex items-center gap-2 px-4 py-2.5 rounded-lg whitespace-nowrap transition-colors ${
                 isActive
                   ? 'bg-zinc-800 text-amber-400 font-bold'
@@ -361,9 +540,15 @@ export const AdminPage: React.FC = () => {
         })}
       </div>
 
+      {/* PROJECTS: portfolio of completed jobs (own storage, saved independently of the site content) */}
+      {activeTab === 'projects' && token && (
+        <ProjectsAdmin token={token} services={formData.services} onSessionExpired={expireSession} path={currentPath} navigate={navigate} />
+      )}
+
       {/* TAB 1: GENERAL & WHATSAPP */}
       {activeTab === 'general' && (
         <div className="space-y-6 max-w-3xl">
+          {saveButton}
           <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-6 space-y-4">
             <h2 className="text-sm font-bold text-zinc-100 uppercase tracking-wider">
               Identidad y Datos de Contacto
@@ -404,69 +589,19 @@ export const AdminPage: React.FC = () => {
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-              <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  Mensaje inicial por defecto (Español)
-                </label>
-                <textarea
-                  rows={3}
-                  value={formData.defaultIntroMessage.es}
-                  onChange={(e) => setFormData({
-                    ...formData,
-                    defaultIntroMessage: { ...formData.defaultIntroMessage, es: e.target.value }
-                  })}
-                  className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100 focus:outline-none focus:border-amber-400"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  Mensaje inicial por defecto (English)
-                </label>
-                <textarea
-                  rows={3}
-                  value={formData.defaultIntroMessage.en}
-                  onChange={(e) => setFormData({
-                    ...formData,
-                    defaultIntroMessage: { ...formData.defaultIntroMessage, en: e.target.value }
-                  })}
-                  className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100 focus:outline-none focus:border-amber-400"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-              <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  Área de cobertura (ES)
-                </label>
-                <input
-                  type="text"
-                  value={formData.serviceArea.es}
-                  onChange={(e) => setFormData({
-                    ...formData,
-                    serviceArea: { ...formData.serviceArea, es: e.target.value }
-                  })}
-                  className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100 focus:outline-none focus:border-amber-400"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
-                  Área de cobertura (EN)
-                </label>
-                <input
-                  type="text"
-                  value={formData.serviceArea.en}
-                  onChange={(e) => setFormData({
-                    ...formData,
-                    serviceArea: { ...formData.serviceArea, en: e.target.value }
-                  })}
-                  className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100 focus:outline-none focus:border-amber-400"
-                />
-              </div>
-            </div>
+            <Field
+              label="Mensaje inicial por defecto"
+              rows={3}
+              value={formData.defaultIntroMessage[lang]}
+              guide={lang === 'en' ? formData.defaultIntroMessage.es : undefined}
+              onChange={v => setFormData({ ...formData, defaultIntroMessage: { ...formData.defaultIntroMessage, [lang]: v } })}
+            />
+            <Field
+              label="Área de cobertura"
+              value={formData.serviceArea[lang]}
+              guide={lang === 'en' ? formData.serviceArea.es : undefined}
+              onChange={v => setFormData({ ...formData, serviceArea: { ...formData.serviceArea, [lang]: v } })}
+            />
           </div>
         </div>
       )}
@@ -474,6 +609,7 @@ export const AdminPage: React.FC = () => {
       {/* TAB 2: SERVICES */}
       {activeTab === 'services' && (
         <div className="space-y-6">
+          {saveButton}
           <p className="text-xs text-zinc-400">
             Edita los nombres, descripciones cortas, problemas resueltos y trabajos técnicos incluidos para cada servicio.
           </p>
@@ -491,88 +627,27 @@ export const AdminPage: React.FC = () => {
                   <span className="text-[11px] text-zinc-500 font-mono">id: {service.id}</span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-zinc-300 mb-1">Nombre (ES)</label>
-                    <input
-                      type="text"
-                      value={service.name.es}
-                      onChange={(e) => {
-                        const s = { ...service, name: { ...service.name, es: e.target.value } };
-                        updateService(index, s);
-                      }}
-                      className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-zinc-300 mb-1">Name (EN)</label>
-                    <input
-                      type="text"
-                      value={service.name.en}
-                      onChange={(e) => {
-                        const s = { ...service, name: { ...service.name, en: e.target.value } };
-                        updateService(index, s);
-                      }}
-                      className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-zinc-300 mb-1">Descripción corta (ES)</label>
-                    <textarea
-                      rows={2}
-                      value={service.shortDesc.es}
-                      onChange={(e) => {
-                        const s = { ...service, shortDesc: { ...service.shortDesc, es: e.target.value } };
-                        updateService(index, s);
-                      }}
-                      className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-zinc-300 mb-1">Short Description (EN)</label>
-                    <textarea
-                      rows={2}
-                      value={service.shortDesc.en}
-                      onChange={(e) => {
-                        const s = { ...service, shortDesc: { ...service.shortDesc, en: e.target.value } };
-                        updateService(index, s);
-                      }}
-                      className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-zinc-300 mb-1">Precio (ES) — una opción por línea</label>
-                    <textarea
-                      rows={2}
-                      value={service.price?.es ?? ''}
-                      onChange={(e) => {
-                        const s = { ...service, price: { en: '', ...service.price, es: e.target.value } };
-                        updateService(index, s);
-                      }}
-                      placeholder="30 €"
-                      className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-zinc-300 mb-1">Price (EN) — one option per line</label>
-                    <textarea
-                      rows={2}
-                      value={service.price?.en ?? ''}
-                      onChange={(e) => {
-                        const s = { ...service, price: { es: '', ...service.price, en: e.target.value } };
-                        updateService(index, s);
-                      }}
-                      placeholder="€30"
-                      className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100"
-                    />
-                  </div>
-                </div>
+                <Field
+                  label="Nombre"
+                  value={service.name[lang]}
+                  guide={lang === 'en' ? service.name.es : undefined}
+                  onChange={v => updateService(index, { ...service, name: { ...service.name, [lang]: v } })}
+                />
+                <Field
+                  label="Descripción corta"
+                  rows={2}
+                  value={service.shortDesc[lang]}
+                  guide={lang === 'en' ? service.shortDesc.es : undefined}
+                  onChange={v => updateService(index, { ...service, shortDesc: { ...service.shortDesc, [lang]: v } })}
+                />
+                <Field
+                  label="Precio — una opción por línea"
+                  rows={2}
+                  value={service.price?.[lang] ?? ''}
+                  placeholder={lang === 'es' ? '30 €' : '€30'}
+                  guide={lang === 'en' && service.price?.es ? service.price.es : undefined}
+                  onChange={v => updateService(index, { ...service, price: { es: '', en: '', ...service.price, [lang]: v } })}
+                />
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
                   <div>
@@ -602,7 +677,7 @@ export const AdminPage: React.FC = () => {
                         const s = { ...service, image: e.target.value };
                         updateService(index, s);
                       }}
-                      placeholder="/images/..."
+                      placeholder="/images/services/..."
                       className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100 font-mono text-[11px]"
                     />
                   </div>
@@ -616,49 +691,25 @@ export const AdminPage: React.FC = () => {
       {/* TAB 3: CONTENT & ABOUT ME */}
       {activeTab === 'content' && (
         <div className="space-y-6 max-w-3xl">
+          {saveButton}
           <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-6 space-y-4">
             <h2 className="text-sm font-bold text-zinc-100 uppercase tracking-wider">
               Página de Inicio — Titulares y Textos Principales
             </h2>
 
-            <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-1">Titular Hero (ES)</label>
-              <input
-                type="text"
-                value={formData.hero.title.es}
-                onChange={(e) => setFormData({
-                  ...formData,
-                  hero: { ...formData.hero, title: { ...formData.hero.title, es: e.target.value } }
-                })}
-                className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-1">Hero Title (EN)</label>
-              <input
-                type="text"
-                value={formData.hero.title.en}
-                onChange={(e) => setFormData({
-                  ...formData,
-                  hero: { ...formData.hero, title: { ...formData.hero.title, en: e.target.value } }
-                })}
-                className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-1">Subtítulo Hero (ES)</label>
-              <textarea
-                rows={2}
-                value={formData.hero.subtitle.es}
-                onChange={(e) => setFormData({
-                  ...formData,
-                  hero: { ...formData.hero, subtitle: { ...formData.hero.subtitle, es: e.target.value } }
-                })}
-                className="w-full px-3.5 py-2.5 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100"
-              />
-            </div>
+            <Field
+              label="Titular Hero"
+              value={formData.hero.title[lang]}
+              guide={lang === 'en' ? formData.hero.title.es : undefined}
+              onChange={v => setFormData({ ...formData, hero: { ...formData.hero, title: { ...formData.hero.title, [lang]: v } } })}
+            />
+            <Field
+              label="Subtítulo Hero"
+              rows={2}
+              value={formData.hero.subtitle[lang]}
+              guide={lang === 'en' ? formData.hero.subtitle.es : undefined}
+              onChange={v => setFormData({ ...formData, hero: { ...formData.hero, subtitle: { ...formData.hero.subtitle, [lang]: v } } })}
+            />
           </div>
 
           <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-6 space-y-4">
@@ -669,18 +720,12 @@ export const AdminPage: React.FC = () => {
               Aquí el propietario puede personalizar los detalles específicos de su taller y herramientas.
             </p>
 
-            <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-1">Aviso de personalización (ES)</label>
-              <input
-                type="text"
-                value={formData.about.ownerNotice.es}
-                onChange={(e) => setFormData({
-                  ...formData,
-                  about: { ...formData.about, ownerNotice: { ...formData.about.ownerNotice, es: e.target.value } }
-                })}
-                className="w-full px-3.5 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100"
-              />
-            </div>
+            <Field
+              label="Aviso de personalización"
+              value={formData.about.ownerNotice[lang]}
+              guide={lang === 'en' ? formData.about.ownerNotice.es : undefined}
+              onChange={v => setFormData({ ...formData, about: { ...formData.about, ownerNotice: { ...formData.about.ownerNotice, [lang]: v } } })}
+            />
           </div>
         </div>
       )}
@@ -688,66 +733,25 @@ export const AdminPage: React.FC = () => {
       {/* TAB 4: SEO */}
       {activeTab === 'seo' && (
         <div className="space-y-6 max-w-3xl">
+          {saveButton}
           <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-6 space-y-4">
             <h2 className="text-sm font-bold text-zinc-100 uppercase tracking-wider">
               Optimización para Motores de Búsqueda (SEO Local Córdoba)
             </h2>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1">Título SEO (ES)</label>
-                <input
-                  type="text"
-                  value={formData.seo.es.title}
-                  onChange={(e) => setFormData({
-                    ...formData,
-                    seo: { ...formData.seo, es: { ...formData.seo.es, title: e.target.value } }
-                  })}
-                  className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1">SEO Title (EN)</label>
-                <input
-                  type="text"
-                  value={formData.seo.en.title}
-                  onChange={(e) => setFormData({
-                    ...formData,
-                    seo: { ...formData.seo, en: { ...formData.seo.en, title: e.target.value } }
-                  })}
-                  className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1">Meta Descripción (ES)</label>
-                <textarea
-                  rows={3}
-                  value={formData.seo.es.description}
-                  onChange={(e) => setFormData({
-                    ...formData,
-                    seo: { ...formData.seo, es: { ...formData.seo.es, description: e.target.value } }
-                  })}
-                  className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1">Meta Description (EN)</label>
-                <textarea
-                  rows={3}
-                  value={formData.seo.en.description}
-                  onChange={(e) => setFormData({
-                    ...formData,
-                    seo: { ...formData.seo, en: { ...formData.seo.en, description: e.target.value } }
-                  })}
-                  className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-100"
-                />
-              </div>
-            </div>
+            <Field
+              label="Título SEO"
+              value={formData.seo[lang].title}
+              guide={lang === 'en' ? formData.seo.es.title : undefined}
+              onChange={v => setFormData({ ...formData, seo: { ...formData.seo, [lang]: { ...formData.seo[lang], title: v } } })}
+            />
+            <Field
+              label="Meta Descripción"
+              rows={3}
+              value={formData.seo[lang].description}
+              guide={lang === 'en' ? formData.seo.es.description : undefined}
+              onChange={v => setFormData({ ...formData, seo: { ...formData.seo, [lang]: { ...formData.seo[lang], description: v } } })}
+            />
           </div>
         </div>
       )}
@@ -768,7 +772,7 @@ export const AdminPage: React.FC = () => {
             <button
               type="button"
               onClick={handleCreateManualBackup}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold rounded-lg transition-colors"
+              className={btnCls}
             >
               <Plus className="w-3.5 h-3.5 text-amber-400" />
               <span>Crear copia ahora</span>
@@ -796,7 +800,7 @@ export const AdminPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => handleRestoreBackup(b.filename)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 bg-zinc-800 hover:bg-amber-400 hover:text-zinc-950 text-zinc-300 font-medium rounded transition-colors"
+                      className={btnCls}
                     >
                       <RotateCcw className="w-3 h-3" />
                       <span>Restaurar</span>
@@ -805,63 +809,6 @@ export const AdminPage: React.FC = () => {
                 ))}
               </div>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 6: LAUNCH CHECKLIST */}
-      {activeTab === 'checklist' && (
-        <div className="space-y-6 max-w-3xl">
-          <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-6 space-y-4">
-            <h2 className="text-sm font-bold text-zinc-100 uppercase tracking-wider flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-amber-400" />
-              <span>Lista de Comprobación Previa al Lanzamiento</span>
-            </h2>
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              Antes de apuntar el dominio comercial definitivo a este servidor, el titular del negocio debe completar y verificar los siguientes elementos:
-            </p>
-
-            <ul className="space-y-3 text-xs text-zinc-300 pt-2">
-              <li className="flex items-start gap-2.5 p-3 bg-zinc-950/60 rounded-lg border border-zinc-800/80">
-                <span className="w-4 h-4 rounded-full border border-amber-400/60 flex items-center justify-center shrink-0 mt-0.5 text-[10px] text-amber-400 font-bold">1</span>
-                <div>
-                  <strong className="text-zinc-100 block">Número de WhatsApp Verificado:</strong>
-                  Actualizar en la pestaña "General" el número de teléfono con prefijo internacional (+34...) donde se recibirán las consultas.
-                </div>
-              </li>
-
-              <li className="flex items-start gap-2.5 p-3 bg-zinc-950/60 rounded-lg border border-zinc-800/80">
-                <span className="w-4 h-4 rounded-full border border-amber-400/60 flex items-center justify-center shrink-0 mt-0.5 text-[10px] text-amber-400 font-bold">2</span>
-                <div>
-                  <strong className="text-zinc-100 block">Contraseña de Administrador Segura:</strong>
-                  Configurar las variables de entorno <code className="font-mono text-amber-300">ADMIN_USER</code> y <code className="font-mono text-amber-300">ADMIN_PASSWORD</code> (en <code className="font-mono text-zinc-200">.env</code> y en el hosting) para sustituir las credenciales de desarrollo por defecto.
-                </div>
-              </li>
-
-              <li className="flex items-start gap-2.5 p-3 bg-zinc-950/60 rounded-lg border border-zinc-800/80">
-                <span className="w-4 h-4 rounded-full border border-amber-400/60 flex items-center justify-center shrink-0 mt-0.5 text-[10px] text-amber-400 font-bold">3</span>
-                <div>
-                  <strong className="text-zinc-100 block">Revisión de la Política de Privacidad:</strong>
-                  Adaptar los campos de identificación fiscal y domicilio social en la página de política de privacidad conforme a las normativas de la Agencia Española de Protección de Datos (AEPD).
-                </div>
-              </li>
-
-              <li className="flex items-start gap-2.5 p-3 bg-zinc-950/60 rounded-lg border border-zinc-800/80">
-                <span className="w-4 h-4 rounded-full border border-amber-400/60 flex items-center justify-center shrink-0 mt-0.5 text-[10px] text-amber-400 font-bold">4</span>
-                <div>
-                  <strong className="text-zinc-100 block">Fotografías del Taller Propio:</strong>
-                  El sitio web ya incluye fotografía de luthería y banco de trabajo de alta fidelidad. Progresivamente pueden incorporarse fotos reales del propio taller y banco del técnico en Córdoba.
-                </div>
-              </li>
-
-              <li className="flex items-start gap-2.5 p-3 bg-zinc-950/60 rounded-lg border border-zinc-800/80">
-                <span className="w-4 h-4 rounded-full border border-amber-400/60 flex items-center justify-center shrink-0 mt-0.5 text-[10px] text-amber-400 font-bold">5</span>
-                <div>
-                  <strong className="text-zinc-100 block">Google Business Profile (Perfil de Empresa en Google):</strong>
-                  Vincular la ficha local de Google Maps sin exponer dirección física privada innecesaria, configurando Córdoba como área de servicio.
-                </div>
-              </li>
-            </ul>
           </div>
         </div>
       )}

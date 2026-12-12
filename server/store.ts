@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { Redis } from '@upstash/redis';
-import type { SiteContent, BackupItem } from '../src/types.js';
+import type { SiteContent, BackupItem, Project } from '../src/types.js';
 
 export const MAX_BACKUPS = 20;
 const TOKEN_TTL_SECONDS = 60 * 60;
@@ -16,6 +16,10 @@ export interface Store {
   addToken(token: string): Promise<void>;
   hasToken(token: string): Promise<boolean>;
   removeToken(token: string): Promise<void>;
+  listProjects(): Promise<Project[]>;
+  getProject(slug: string): Promise<Project | null>;
+  saveProject(project: Project): Promise<void>;
+  deleteProject(slug: string): Promise<boolean>;
 }
 
 function backupName(content: SiteContent): string {
@@ -47,6 +51,17 @@ export function createFileStore(dataDir: string): Store {
     } catch {}
     return new Set<string>();
   };
+  const projectsFile = path.resolve(dataDir, 'projects.json');
+  const readProjects = (): Project[] => {
+    try {
+      if (fs.existsSync(projectsFile)) {
+        const data = JSON.parse(fs.readFileSync(projectsFile, 'utf-8'));
+        if (Array.isArray(data)) return data;
+      }
+    } catch {}
+    return [];
+  };
+  const writeProjects = (list: Project[]) => fs.writeFileSync(projectsFile, JSON.stringify(list, null, 2), 'utf-8');
   const tokens = loadTokens();
   const saveTokens = () => {
     try {
@@ -118,6 +133,25 @@ export function createFileStore(dataDir: string): Store {
       tokens.delete(token);
       saveTokens();
     },
+
+    async listProjects() {
+      return readProjects();
+    },
+    async getProject(slug) {
+      return readProjects().find(p => p.slug === slug) ?? null;
+    },
+    async saveProject(project) {
+      const list = readProjects().filter(p => p.id !== project.id);
+      list.push(project);
+      writeProjects(list);
+    },
+    async deleteProject(slug) {
+      const list = readProjects();
+      const next = list.filter(p => p.slug !== slug);
+      if (next.length === list.length) return false;
+      writeProjects(next);
+      return true;
+    },
   };
 }
 
@@ -129,6 +163,8 @@ const CONTENT_KEY = 'gt:content';
 const BACKUP_INDEX_KEY = 'gt:backups';
 const backupKey = (filename: string) => `gt:backup:${filename}`;
 const tokenKey = (token: string) => `gt:token:${token}`;
+// One hash for all projects (slug -> project JSON), kept apart from gt:content.
+const PROJECTS_KEY = 'gt:projects';
 
 // Upstash deserializes JSON values on read, so a stored string may come back as an object.
 function parseValue<T>(value: unknown): T | null {
@@ -196,6 +232,27 @@ export function createRedisStore(redis: Redis): Store {
     },
     async removeToken(token) {
       await redis.del(tokenKey(token));
+    },
+
+    async listProjects() {
+      const all = await redis.hgetall<Record<string, unknown>>(PROJECTS_KEY);
+      if (!all) return [];
+      return Object.values(all)
+        .map(v => parseValue<Project>(v))
+        .filter((p): p is Project => p !== null);
+    },
+    async getProject(slug) {
+      return parseValue<Project>(await redis.hget(PROJECTS_KEY, slug));
+    },
+    async saveProject(project) {
+      // The hash is keyed by slug: drop any stale entry if this project's slug changed.
+      const existing = await this.listProjects();
+      const stale = existing.find(p => p.id === project.id && p.slug !== project.slug);
+      if (stale) await redis.hdel(PROJECTS_KEY, stale.slug);
+      await redis.hset(PROJECTS_KEY, { [project.slug]: JSON.stringify(project) });
+    },
+    async deleteProject(slug) {
+      return (await redis.hdel(PROJECTS_KEY, slug)) > 0;
     },
   };
 }
