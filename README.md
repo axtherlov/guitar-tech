@@ -28,7 +28,6 @@ Sitio web profesional, bilingüe (ES | EN), orientado a producción y optimizado
 │   ├── content.json          # Archivo de contenido persistente editable
 │   └── backups/              # Respaldos automáticos con versionado
 ├── src/
-│   ├── assets/images/        # Fotografía de taller, trastes y electrónica
 │   ├── components/
 │   │   ├── Header.tsx        # Cabecera conforme al Top Bar Contract y selector ES|EN
 │   │   ├── Footer.tsx        # Pie de página sobrio con enlaces y ámbito territorial

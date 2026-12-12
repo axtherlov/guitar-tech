@@ -219,7 +219,7 @@ export const DEFAULT_CONTENT: SiteContent = {
           'Fret leveling is not included: it is a separate service.'
         ]
       },
-      image: '/images/hero_guitar_workbench_1793042582513.jpg',
+      image: '/images/services/setup-calibration.jpg',
       imageAlt: {
         es: 'Calibración y ajuste fino de guitarra en banco de trabajo con galgas y reglas',
         en: 'Guitar setup and fine calibration on luthier workbench with feeler gauges'
@@ -271,7 +271,7 @@ export const DEFAULT_CONTENT: SiteContent = {
           'We smooth the fret ends so you do not feel them when your hand slides along the neck.'
         ]
       },
-      image: '/images/fretwork_precision_luthier_1793042582589.jpg',
+      image: '/images/services/fret-leveling.jpg',
       imageAlt: {
         es: 'Nivelado, coronado y pulido de trastes con abrasivos micro-mesh en diapasón',
         en: 'Fret leveling, recrowning and micro-mesh polishing on rosewood fretboard'
@@ -321,7 +321,7 @@ export const DEFAULT_CONTENT: SiteContent = {
           'Subsequent leveling, precision crowning, high polish and full setup.'
         ]
       },
-      image: '/images/service_refretting_workshop_1793091765400.jpg',
+      image: '/images/services/refretting.jpg',
       imageAlt: {
         es: 'Inserción y prensado de hilo de traste nuevo en diapasón de guitarra',
         en: 'Pressing new fret wire into guitar fretboard using brass radiused luthier press'
@@ -369,7 +369,7 @@ export const DEFAULT_CONTENT: SiteContent = {
           'We line the control cavity with copper to get rid of noise and hum.'
         ]
       },
-      image: '/images/guitar_electronics_soldering_1793042584609.jpg',
+      image: '/images/services/electronics.jpg',
       imageAlt: {
         es: 'Soldadura de circuito de guitarra con potenciómetros y condensador de tono',
         en: 'Guitar electronics cavity soldering with potentiometers and tone capacitor'
@@ -417,7 +417,7 @@ export const DEFAULT_CONTENT: SiteContent = {
           'We install new circuits to get more tones: treble bleed, push-pull pots or blend.'
         ]
       },
-      image: '/images/service_modifications_hardware_1793091764589.jpg',
+      image: '/images/services/modifications.jpg',
       imageAlt: {
         es: 'Instalación de puente de latón y clavijeros de bloqueo en guitarra eléctrica',
         en: 'Installing precision brass bridge and locking tuners on electric guitar'
@@ -466,7 +466,7 @@ export const DEFAULT_CONTENT: SiteContent = {
           'Proof testing under full string tension and pitch calibration.'
         ]
       },
-      image: '/images/service_repairs_structural_1793091764480.jpg',
+      image: '/images/services/repairs.jpg',
       imageAlt: {
         es: 'Reparación estructural de mástil y cuerpo con sargentos de madera para luthería',
         en: 'Structural guitar neck and body repair using specialized luthier clamps'
@@ -513,7 +513,7 @@ export const DEFAULT_CONTENT: SiteContent = {
           'Prior feasibility assessment: heavy structural gluing or machine fretwork are strictly conducted in workshop.'
         ]
       },
-      image: '/images/service_onsite_studio_tech_1793091766613.jpg',
+      image: '/images/services/onsite.jpg',
       imageAlt: {
         es: 'Puesto de trabajo técnico portátil en estudio de grabación musical',
         en: 'Portable mobile guitar tech workstation case in recording studio'

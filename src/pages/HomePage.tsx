@@ -129,7 +129,7 @@ export const HomePage: React.FC = () => {
           <div className="order-2 lg:col-span-7 lg:col-start-6 lg:row-start-1 lg:row-span-2 lg:self-center relative">
             <div className="group relative rounded-2xl overflow-hidden border border-zinc-800/90 shadow-2xl bg-zinc-900">
               <img
-                src="/images/el-kuervo-logo.webp"
+                src="/images/brand/el-kuervo-logo.webp"
                 alt={language === 'es' ? 'Logo de El Kuervo Guitar Tech Córdoba: una guitarra con alas azules' : 'El Kuervo Guitar Tech Córdoba logo: a guitar with blue wings'}
                 width={1122}
                 height={675}
@@ -288,7 +288,7 @@ export const HomePage: React.FC = () => {
         <div className="lg:col-span-5 relative">
           <div className="group rounded-2xl overflow-hidden border border-zinc-800 shadow-xl bg-zinc-900 aspect-4/3">
             <img
-              src="/images/technician_tools_workbench_1793042583573.jpg"
+              src="/images/about/technician-workbench.jpg"
               alt="Taller de luthería y banco de calibración en Córdoba"
               className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
               loading="lazy"
